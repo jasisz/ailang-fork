@@ -73,3 +73,17 @@ func newAverCommand(args ...string) (*exec.Cmd, error) {
 	argv := append([]string{"run"}, args...)
 	return exec.Command(aver, argv...), nil
 }
+
+// newAverCheckCommand builds `aver check <file>.av`.
+// `aver check` produces LLM-oriented diagnostics — named error categories
+// (`error[type-error]`), source-line excerpts, and `repair: ...` hints —
+// whereas `aver run` only emits a single-line summary on failure. Used as
+// the first stage of AverRunner.Run so the retry loop gets the richer
+// stderr to feed back to the model.
+func newAverCheckCommand(file string) (*exec.Cmd, error) {
+	aver, err := resolveAver()
+	if err != nil {
+		return nil, err
+	}
+	return exec.Command(aver, "check", file), nil
+}

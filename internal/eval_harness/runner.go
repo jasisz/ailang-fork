@@ -803,6 +803,51 @@ func (r *AverRunner) Run(code string, timeout time.Duration) (*RunResult, error)
 		return nil, fmt.Errorf("failed to write code: %w", err)
 	}
 
+	// Run `aver check` first to capture LLM-oriented diagnostics
+	// (named error categories, source-line excerpts, `repair:` hints).
+	// On failure, skip execution and return the check output as Stderr —
+	// mirrors the diagnostic-richness Python/TypeScript runners already get.
+	// On success, fall through to the existing `aver run` path unchanged.
+	checkStart := time.Now()
+	checkCmd, err := newAverCheckCommand(tmpFile)
+	if err != nil {
+		return &RunResult{
+			Stderr:    err.Error(),
+			ExitCode:  -1,
+			Duration:  time.Since(checkStart),
+			CompileOk: false,
+			RuntimeOk: false,
+		}, nil
+	}
+	checkCmd.Dir = tmpDir
+	checkStdout := NewLimitedWriter(MaxOutputSize)
+	checkStderr := NewLimitedWriter(MaxOutputSize)
+	checkCmd.Stdout = checkStdout
+	checkCmd.Stderr = checkStderr
+	if err := checkCmd.Run(); err != nil {
+		// `aver check` returns non-zero on type/effect/exhaustiveness errors.
+		// Diagnostics land on stdout (the rendered "Check: file.av\nerror[...]: ..."
+		// block); stderr is usually empty but concatenated for safety.
+		diag := checkStdout.String()
+		if s := checkStderr.String(); s != "" {
+			if diag != "" {
+				diag += "\n"
+			}
+			diag += s
+		}
+		exitCode := -1
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			exitCode = exitErr.ExitCode()
+		}
+		return &RunResult{
+			Stderr:    diag,
+			ExitCode:  exitCode,
+			Duration:  time.Since(checkStart),
+			CompileOk: false,
+			RuntimeOk: false,
+		}, nil
+	}
+
 	cmdArgs := []string{tmpFile}
 	if r.spec != nil && len(r.spec.CliArgs) > 0 {
 		cmdArgs = append(cmdArgs, "--")
